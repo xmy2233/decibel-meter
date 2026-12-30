@@ -3,6 +3,7 @@ build_manual/
 build/
 app/build/
 .gradle/
+tools/out/
 local.properties
 
 # Signing secrets — never commit

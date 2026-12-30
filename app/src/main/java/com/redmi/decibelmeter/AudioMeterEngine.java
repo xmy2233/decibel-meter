@@ -7,6 +7,7 @@ import android.content.pm.PackageManager;
 import android.media.AudioFormat;
 import android.media.AudioManager;
 import android.media.AudioRecord;
+import android.media.AudioTimestamp;
 import android.media.MediaRecorder;
 import android.media.audiofx.AcousticEchoCanceler;
 import android.media.audiofx.AutomaticGainControl;
@@ -44,6 +45,8 @@ final class AudioMeterEngine {
     interface Listener {
         void onSample(Snapshot s);
         void onError(String message);
+        /** Recording (only) stopped while measurement keeps running. */
+        default void onRecordingError(String message) { }
     }
 
     static final class Snapshot {
@@ -142,7 +145,7 @@ final class AudioMeterEngine {
         this.context = context.getApplicationContext();
         this.prefs = new Prefs(this.context);
         this.aWeighting = new AWeighting(48000);
-        this.recorder = new WavRecorder(this.context);
+        this.recorder = new WavRecorder(this.context, this::notifyRecordingError);
         this.echoCanceller = new EchoCanceller(this.context);
         this.offsetDb = prefs.getOffset();
         this.aWeightingEnabled = prefs.isAWeighting();
@@ -456,7 +459,13 @@ final class AudioMeterEngine {
             appendDiagnostic("WAV -> " + recorder.getCurrentPath());
         } catch (IOException e) {
             appendDiagnostic("WAV open failed: " + e);
+            notifyRecordingError(e.getMessage() == null ? "无法创建录音文件" : e.getMessage());
         }
+    }
+
+    private void notifyRecordingError(String message) {
+        Listener l = listener;
+        if (l != null) l.onRecordingError(message);
     }
 
     private static void releaseQuietly(Candidate c) {
@@ -551,6 +560,16 @@ final class AudioMeterEngine {
 
         long zeroStartMs = SystemClock.elapsedRealtime();
         long readErrors = 0;
+        long totalFrames = 0;
+        long tsCheckMs = 0;
+        boolean tsLogged = false;
+        AudioTimestamp hwTs = new AudioTimestamp();
+        long wallBaseMs = System.currentTimeMillis();
+        long nanoBase = System.nanoTime();
+        if (candidate.spec.sampleRate < 32000) {
+            appendDiagnostic(candidate.spec.label
+                    + " low sample rate: A-weighting above ~6 kHz is approximate");
+        }
         while (isCurrent(gen)) {
             int n = useFloat
                     ? rec.read(floatBuf, 0, READ_FRAMES, AudioRecord.READ_BLOCKING)
@@ -567,6 +586,30 @@ final class AudioMeterEngine {
                 continue;
             }
             readErrors = 0;
+            totalFrames += n;
+            long tsNow = SystemClock.elapsedRealtime();
+            if (tsNow - tsCheckMs >= 100L) {
+                tsCheckMs = tsNow;
+                try {
+                    if (rec.getTimestamp(hwTs, AudioTimestamp.TIMEBASE_MONOTONIC)
+                            == AudioRecord.SUCCESS) {
+                        long f = hwTs.framePosition;
+                        long wall = wallBaseMs + (hwTs.nanoTime - nanoBase) / 1_000_000L;
+                        if (f >= 0 && f <= totalFrames + (long) (sampleRate * 2)
+                                && f + (long) (sampleRate * 5) >= totalFrames) {
+                            recorder.noteAnchor(f, wall);
+                        }
+                        if (!tsLogged) {
+                            tsLogged = true;
+                            appendDiagnostic(candidate.spec.label + " hw timestamps OK");
+                        }
+                    } else if (!tsLogged && totalFrames > sampleRate * 2) {
+                        tsLogged = true;
+                        appendDiagnostic(candidate.spec.label
+                                + " hw timestamps unsupported, using write-time anchors");
+                    }
+                } catch (RuntimeException ignored) { }
+            }
             boolean activeAec = echoCanceller.isActive();
             if (activeAec) {
                 for (int i = 0; i < n; i++) {

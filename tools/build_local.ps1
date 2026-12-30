@@ -1,6 +1,6 @@
 param(
-    [string]$VersionCode = "10",
-    [string]$VersionName = "1.1.4",
+    [string]$VersionCode = "11",
+    [string]$VersionName = "1.1.5",
     [Parameter(Mandatory = $true)][string]$FinalName
 )
 $ksPass = $env:DECIBEL_KS_PASSWORD

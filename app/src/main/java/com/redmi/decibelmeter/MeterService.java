@@ -90,6 +90,12 @@ public class MeterService extends Service {
                 }
                 reportError(msg);
             }
+
+            @Override
+            public void onRecordingError(final String msg) {
+                AudioMeterEngine.Listener l = uiListener;
+                if (l != null) mainHandler.post(() -> l.onRecordingError(msg));
+            }
         });
     }
 

@@ -9,8 +9,8 @@
 
 - **测量**：A 计权 / Z 线性（按实际采样率运行时生成 biquad 系数）、Fast 125 ms / Slow 1 s、Peak 保持、Leq、MAX / MIN / AVG、过载提示
 - **校准**：94 dB @ 1 kHz 一键校准 + ±1 dB 微调；设置页可查看偏移与 dBFS
-- **默认同步录音**：点「开始测量」即录制 16-bit mono PCM WAV（48 kHz 优先，回退 44.1 kHz / 16 kHz）
-- **时间戳**（供离线分析，不影响播放）：文件名毫秒时间戳 + RIFF `LIST/INFO`（`ICRD`/`ISFT`）+ 尾部 `tstm` 锚点 chunk
+- **默认同步录音**：点「开始测量」即录制 16-bit mono PCM WAV（48 kHz 优先，回退 44.1 kHz / 16 kHz）；每 ~2 s 回填文件头，进程被杀后的半成品下次扫描自动修复（补头 + 补时间戳）
+- **时间戳**（供离线分析，不影响播放）：文件名毫秒时间戳 + RIFF `LIST/INFO`（`ICRD`/`ISFT`）+ 尾部 `tstm` 锚点 chunk；优先使用 `AudioRecord.getTimestamp()` 硬件帧时钟（毫秒级），不支持时回退写入时刻锚点
 - **手机自身声音分离**：通过 `MediaProjection` 捕获手机播放音频作参考，NLMS 自适应滤波抵消扬声器回声；分贝读数与录音均使用抵消后的信号
 - **录音管理**：波形播放器（进度、跳转、暂停）、多选批量删除、一键导出全部到公共 `Music/DecibelMeter/`（Android 10+ 走 MediaStore，无需存储权限）
 - **稳定性**：`FOREGROUND_SERVICE_TYPE_MICROPHONE` 前台服务、音频源自动降级（`VOICE_COMMUNICATION` → `UNPROCESSED` → `VOICE_RECOGNITION` → `MIC`）、全零输入检测、内置音频诊断
@@ -56,8 +56,10 @@ RIFF/WAVE
 ```
 
 - 每约 0.5 s 记录一条锚点；任意采样点可用相邻锚点线性插值得到绝对时间。
+- 优先使用 `AudioRecord.getTimestamp(TIMEBASE_MONOTONIC)` 的硬件帧时钟换算墙钟（约 100 ms 轮询、按 0.5 s 落锚）；设备不支持时退回「写入块完成时刻」锚点，精度约几十毫秒。
 - `tstm` 位于 `data` 之后，`data` 自带长度，标准播放器与 DAW 会跳过未知 chunk，**播放不受影响**。
 - 分片或音频源切换会新建文件，新文件从 frame 0 重新起锚。
+- 崩溃保护：录音中每 ~2 s 回填 `RIFF`/`data` 长度；进程被杀后的文件会在下次打开录音列表时自动修复（修正长度 + 追加 `LIST/INFO` 与按文件名起始时刻推算的 `tstm` 锚点），最多丢失最后不到 2 s 的精确长度信息。
 
 解析工具：`tools/wav_timestamps.py`
 
@@ -94,8 +96,11 @@ python tools/build_apk.py
 
 - `tools/VerifyAWeighting.java`：三种采样率下 A 计权频响与 94 dB 校准点误差校验
 - `tools/VerifyTimestampChunk.java`：`tstm` chunk 字节布局校验
+- `tools/VerifyWavRepair.java`：WAV 崩溃修复校验（补头、补 `LIST/INFO`、补 `tstm`、幂等性）
 - `tools/generate_a_weighting.py`：A 计权滤波器系数推导
 - `tools/wav_timestamps.py`：录音时间戳解析
+
+GitHub Actions（`.github/workflows/checks.yml`）在每次 push/PR 时自动运行以上校验。
 
 ## 项目结构
 
@@ -118,4 +123,6 @@ tools/                   构建脚本与校验工具
 
 ## 许可
 
-未附带开源许可证文件；如需对外复用请先联系仓库所有者。
+[个人自用许可（禁止商用）](LICENSE) © 2026 xmy2233
+
+仅限个人学习、研究、自用等**非商业用途**免费使用、复制与修改；未经版权所有者书面授权，**禁止任何商业或盈利性使用**（包括出售、付费/广告分发、集成进商业产品、客户项目交付等）。再分发须保留许可与版权声明。如需商用请联系 [@xmy2233](https://github.com/xmy2233) 获取授权。

@@ -66,6 +66,7 @@ public class MainActivity extends Activity {
     private boolean exporting;
     private boolean measuring;
     private boolean waitingStart;
+    private boolean scanningRecordings;
     private boolean alarmActive;
     private long lastAlarmMs;
 
@@ -172,6 +173,14 @@ public class MainActivity extends Activity {
                     }
                     break;
             }
+        }
+
+        @Override
+        public void onRecordingError(String message) {
+            // Measurement continues; only the WAV recording stopped (disk full, write error...).
+            recBadge.setVisibility(View.GONE);
+            Toast.makeText(MainActivity.this,
+                    "录音中断：" + message + "（分贝测量继续）", Toast.LENGTH_LONG).show();
         }
     };
 
@@ -384,10 +393,30 @@ public class MainActivity extends Activity {
         if (resultCode == RESULT_OK && data != null) {
             MeterService.setPendingProjectionRequest(resultCode, data);
             Toast.makeText(this, "已授权捕获手机播放声音", Toast.LENGTH_SHORT).show();
-        } else {
-            Toast.makeText(this, "未授权：无法分离音乐/视频声，仅使用通话链路 AEC", Toast.LENGTH_LONG).show();
+            doStart();
+            return;
         }
-        doStart();
+        // Denied: offer a one-tap path to start without software AEC instead of
+        // forcing the system dialog again on every start.
+        AlertDialog dlg = new AlertDialog.Builder(this)
+                .setTitle("未授权屏幕捕获")
+                .setMessage("没有屏幕捕获授权，软件 AEC 无法分离手机自身播放的音乐/视频声，只保留通话链路 AEC。\n\n"
+                        + "· 本次直接测量：不启用软件 AEC 照常测\n"
+                        + "· 关闭 AEC 并测量：以后不再弹授权，优先用 UNPROCESSED 原始声压")
+                .setPositiveButton("本次直接测量", (d, w) -> doStart())
+                .setNeutralButton("关闭 AEC 并测量", (d, w) -> {
+                    setEchoCancelPref(false);
+                    doStart();
+                })
+                .setNegativeButton("取消", null)
+                .create();
+        styleDialog(dlg);
+        dlg.show();
+    }
+
+    private void setEchoCancelPref(boolean enabled) {
+        if (service != null) service.getEngine().setEchoCancelEnabled(enabled);
+        else prefs.setEchoCancelEnabled(enabled);
     }
 
     @Override
@@ -637,7 +666,42 @@ public class MainActivity extends Activity {
         return String.format(Locale.CHINA, "%.1f MB", bytes / (1024.0 * 1024.0));
     }
 
+    /**
+     * Scans/repairs recordings on a background thread, then builds the dialog
+     * on the main thread. Keeps large libraries from blocking the UI.
+     */
     private void showRecordingsDialog() {
+        if (scanningRecordings) return;
+        scanningRecordings = true;
+        final AlertDialog loading = new AlertDialog.Builder(this)
+                .setTitle("录音文件")
+                .setMessage("正在读取录音列表…")
+                .setCancelable(true)
+                .create();
+        styleDialog(loading);
+        loading.show();
+        new Thread(() -> {
+            File[] files = listWavFiles();
+            double[] secs = new double[files.length];
+            for (int i = 0; i < files.length; i++) {
+                try {
+                    WavRecorder.repairIfNeeded(files[i]);
+                    secs[i] = WavRecorder.durationSeconds(files[i]);
+                } catch (RuntimeException e) {
+                    secs[i] = -1;
+                }
+            }
+            mainHandler.post(() -> {
+                scanningRecordings = false;
+                try { loading.dismiss(); } catch (RuntimeException ignored) { }
+                if (isFinishing() || isDestroyed()) return;
+                refreshRecordingsButton();
+                buildRecordingsDialog(files, secs);
+            });
+        }, "decibel-scan").start();
+    }
+
+    private void buildRecordingsDialog(File[] files, double[] secs) {
         final AlertDialog[] dlgRef = new AlertDialog[1];
         float density = getResources().getDisplayMetrics().density;
         int pad = (int) (16 * density);
@@ -651,7 +715,6 @@ public class MainActivity extends Activity {
         path.setTextSize(11f);
         box.addView(path);
 
-        File[] files = listWavFiles();
         final java.util.Set<File> selected = new java.util.LinkedHashSet<>();
         final List<CheckBox> checks = new ArrayList<>();
         final Runnable[] updateSelUiRef = new Runnable[1];
@@ -780,8 +843,9 @@ public class MainActivity extends Activity {
             empty.setPadding(0, (int) (24 * density), 0, (int) (16 * density));
             box.addView(empty);
         } else {
-            for (File f : files) {
-                double sec = WavRecorder.durationSeconds(f);
+            for (int fi = 0; fi < files.length; fi++) {
+                final File f = files[fi];
+                double sec = secs[fi];
                 String dur = sec >= 0
                         ? String.format(Locale.CHINA, "%02d:%02d", (int) sec / 60, (int) sec % 60)
                         : "--:--";
@@ -1150,7 +1214,8 @@ public class MainActivity extends Activity {
         TextView info = new TextView(this);
         info.setText("目标机型：REDMI K90 Max (prague) / 澎湃OS 4.0.6.0 (Android 17)\n"
                 + "· 默认开启软件 AEC：授权捕获手机播放音频作参考 + NLMS 抵消，同步录制 WAV\n"
-                + "· 采样率回退 48k/44.1k/16k，FLOAT 优先，全零输入自动降级\n"
+                + "· 采样率回退 48k/44.1k/16k，FLOAT 优先，全零输入自动降级（16k 下 A 计权高频段仅作参考）\n"
+                + "· 录音每 2 秒回填 WAV 头并带硬件帧时钟时间戳锚点，异常中断的文件下次打开列表自动修复\n"
                 + "· 前台麦克风服务 (FOREGROUND_SERVICE_TYPE_MICROPHONE) 防后台断采\n"
                 + "· 165 Hz 屏幕下采集 20 Hz 回调 / 仪表 20 Hz 重绘，降低功耗\n"
                 + "· 中置挖孔屏安全区与横竖屏自适应\n"

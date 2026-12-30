@@ -15,8 +15,8 @@ android {
         // SecurityException ("eligible state/exemptions to access foreground
         // only permission") for targetSdk>=35 even when RECORD_AUDIO is granted.
         targetSdk 33
-        versionCode 10
-        versionName '1.1.4'
+        versionCode 11
+        versionName '1.1.5'
         resConfigs 'zh-rCN', 'en'
     }
 

@@ -46,6 +46,7 @@ final class EchoCanceller {
     private final float[] ref16 = new float[BLOCK16];
     private final float[] echo16 = new float[BLOCK16];
     private int blockFill;
+    private int blockCount;
     private int delay16 = 240; // initial 15 ms; refined by cross-correlation
     private long lastAlignMs;
 
@@ -89,6 +90,7 @@ final class EchoCanceller {
             running = true;
             writePos = 0;
             blockFill = 0;
+            blockCount = 0;
             lastAlignMs = 0;
             refThread = new Thread(this::readReference, "decibel-ref");
             refThread.start();
@@ -137,7 +139,9 @@ final class EchoCanceller {
                 int start48 = writePos - delay16 * DECIM - consumed - BLOCK16 * DECIM;
                 readReferenceDelayed(start48, ref16, BLOCK16, 0);
                 alignDelay();
-                adapt(); // fills echo16[]
+                // Update filter weights every 4th block (64 ms); echo is estimated
+                // every block with the current weights. Cuts NLMS CPU noticeably.
+                adapt((blockCount++ & 3) == 0); // fills echo16[]
                 applyEcho(mic48, n, consumed);
                 blockFill = 0;
             }
@@ -180,7 +184,7 @@ final class EchoCanceller {
         if (best > 0.0005f) delay16 = bestDelay;
     }
 
-    private void adapt() {
+    private void adapt(boolean updateWeights) {
         for (int i = 0; i < BLOCK16; i++) {
             float x = ref16[i];
             System.arraycopy(refHist, 0, refHist, 1, TAPS - 1);
@@ -190,16 +194,18 @@ final class EchoCanceller {
             for (int k = 0; k < TAPS; k++) {
                 float h = refHist[k];
                 y += w[k] * h;
-                norm += h * h;
-            }
-            float e = mic16[i] - y;
-            float step = 0.25f / norm;
-            for (int k = 0; k < TAPS; k++) {
-                w[k] += step * e * refHist[k];
-                if (w[k] > 2f) w[k] = 2f;
-                else if (w[k] < -2f) w[k] = -2f;
+                if (updateWeights) norm += h * h;
             }
             echo16[i] = y;
+            if (updateWeights) {
+                float e = mic16[i] - y;
+                float step = 0.25f / norm;
+                for (int k = 0; k < TAPS; k++) {
+                    w[k] += step * e * refHist[k];
+                    if (w[k] > 2f) w[k] = 2f;
+                    else if (w[k] < -2f) w[k] = -2f;
+                }
+            }
         }
     }
 
