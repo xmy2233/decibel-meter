@@ -1,0 +1,59 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.redmi.decibelmeter'
+    compileSdk 35
+    buildToolsVersion '35.0.0'
+
+    defaultConfig {
+        applicationId 'com.redmi.decibelmeter'
+        minSdk 26
+        // HyperOS 4.0.6.0 (REDMI K90 Max / prague) runs Android 17.
+        // Keep targetSdk 33: Android 15+ rejects microphone FGS with
+        // SecurityException ("eligible state/exemptions to access foreground
+        // only permission") for targetSdk>=35 even when RECORD_AUDIO is granted.
+        targetSdk 33
+        versionCode 10
+        versionName '1.1.4'
+        resConfigs 'zh-rCN', 'en'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    signingConfigs {
+        release {
+            def ks = project.findProperty('RELEASE_STORE_FILE')
+            if (ks != null) {
+                storeFile file(ks)
+                storePassword project.findProperty('RELEASE_STORE_PASSWORD')
+                keyAlias project.findProperty('RELEASE_KEY_ALIAS')
+                keyPassword project.findProperty('RELEASE_KEY_PASSWORD')
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            shrinkResources false
+            signingConfig signingConfigs.release
+        }
+        debug {
+            minifyEnabled false
+        }
+    }
+
+    lint {
+        abortOnError false
+        checkReleaseBuilds false
+    }
+}

@@ -1,0 +1,21 @@
+# Local build outputs
+build_manual/
+build/
+app/build/
+.gradle/
+local.properties
+
+# Signing secrets — never commit
+keystore/
+*.jks
+*.keystore
+
+# Packaged artifacts
+*.apk
+*.idsig
+
+# IDE / OS
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
